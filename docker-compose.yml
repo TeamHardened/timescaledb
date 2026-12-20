@@ -1,0 +1,120 @@
+---
+# TimescaleDB — a time-series database for measurements, hardened
+#
+# Stores what a monitoring flow measures (pings, SNMP polls and traps,
+# LoRaWAN sensor readings) for Grafana to chart. One writer role inserts,
+# one reader role selects; nothing else can log in over the network.
+#
+# On a TeamHardened host, as the projects entry (README.md, "Install"):
+#
+#   projects:
+#     - name: timescaledb
+#       repo: https://codefloe.com/TeamHardened/timescaledb.git
+#       secrets: [db_password, writer_password, reader_password]
+#
+# and in the projects that use it (Node-RED writes, Grafana reads):
+#
+#       connects_to:
+#         - { project: timescaledb, port: 5432 }              # this host
+#         - { project: timescaledb, port: 5432, host: mon1 }  # or another, over the VPN
+#
+# The same file runs on any Docker or Podman host (README.md, "Running it
+# elsewhere").
+
+services:
+
+  db:
+    # TimescaleDB on PostgreSQL 18, the Community edition (retention and
+    # compression policies). latest-pg18 follows TimescaleDB's releases,
+    # which the host's checked update pulls; entrypoint.sh moves the
+    # database's extension to each new one. PostgreSQL's major version
+    # never changes by itself: a new one needs a dump and restore
+    # (README.md, "A new PostgreSQL version").
+    image: timescale/timescaledb:latest-pg18
+    restart: unless-stopped
+    # entrypoint.sh starts the image's own entrypoint, then applies
+    # setup.sql on every start: the roles, their passwords from the
+    # secrets, the tables and their policies. The health check passes only
+    # after that, so an update that cannot apply it is rolled back.
+    entrypoint: ["/usr/local/share/timescaledb-sample/entrypoint.sh"]
+    command:
+      - postgres
+      # Who may log in, from where: db/pg_hba.conf (the superuser only
+      # inside this container; the writer and the reader with a password).
+      - -c
+      - hba_file=/usr/local/share/timescaledb-sample/pg_hba.conf
+      - -c
+      - password_encryption=scram-sha-256
+      # Every connection and failed login in the log, which the host keeps.
+      - -c
+      - log_connections=on
+      - -c
+      - log_disconnections=on
+      # No usage reports to Timescale (the project has no egress anyway).
+      - -c
+      - timescaledb.telemetry_level=off
+    environment:
+      POSTGRES_DB: metrics
+      # The superuser's password. pg_hba.conf lets the superuser in only
+      # through the socket inside this container, so it is never used over
+      # the network; it is set because the image requires one.
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+      TIMESCALEDB_TELEMETRY: "off"
+      # timescaledb-tune sizes PostgreSQL's memory settings once, when the
+      # database is created: to the limit below, not the host's memory.
+      TS_TUNE_MEMORY: 1GB
+      # How long to keep the measurements, and when to compress them
+      # (.env; README.md, "Settings").
+      RETENTION_DAYS: ${RETENTION_DAYS:-365}
+      COMPRESS_AFTER_DAYS: ${COMPRESS_AFTER_DAYS:-7}
+      # A daily dump for the host's backups (README.md, "Backups").
+      DUMP_HOUR: ${DUMP_HOUR:-1}
+      DUMP_KEEP: ${DUMP_KEEP:-7}
+    secrets: [db_password, writer_password, reader_password]
+    ports:
+      # Loopback only: other projects reach it through their connects_to
+      # link, which the host guards; a link from another host adds this
+      # host's VPN address. Never "5432:5432", which would publish it to
+      # every interface.
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - db_data:/var/lib/postgresql
+      - dumps:/dumps
+      - ./db:/usr/local/share/timescaledb-sample:ro
+    # The entrypoint hands the data directory to the postgres user (CHOWN,
+    # DAC_OVERRIDE, FOWNER) and drops to it (SETUID, SETGID). Nothing else.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
+    # The image read-only: a compromised database cannot replace a program
+    # or library in it. It writes its data and dumps (the volumes), its
+    # socket and temporary files (memory, emptied on restart).
+    read_only: true
+    tmpfs: [/var/run/postgresql, /tmp]
+    mem_limit: 1g
+    pids_limit: 200
+    # PostgreSQL's fast shutdown (the image's own stop signal): open
+    # transactions are rolled back, nothing written is lost.
+    stop_signal: SIGINT
+    stop_grace_period: 60s
+    # Ready once setup.sql has applied, and PostgreSQL answers.
+    healthcheck:
+      test: ["CMD", "/usr/local/share/timescaledb-sample/healthcheck.sh"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 120s
+
+# On a TeamHardened host the projects entry's secrets: generates all three,
+# and the host's files replace the ones named here. Elsewhere, put a
+# random password in each file (and never commit them: .gitignore).
+secrets:
+  db_password:
+    file: ./db_password.txt
+  writer_password:
+    file: ./writer_password.txt
+  reader_password:
+    file: ./reader_password.txt
+
+volumes:
+  db_data:
+  dumps:
