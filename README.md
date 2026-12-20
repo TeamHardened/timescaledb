@@ -36,28 +36,35 @@ A database for monitoring data is often left wide open on a LAN: one superuser f
 
 ### With TeamHardened, beside the projects that use it
 
-Add the database to `projects` in your deployment's `settings.yml`:
+Add the database to `projects` in your deployment's `settings.yml`, and the project that writes beside it:
 
 ```yaml
 projects:
   - name: timescaledb
     repo: https://codefloe.com/TeamHardened/timescaledb.git   # this repository, cloned on the host
-    secrets: [db_password, writer_password, reader_password]
-```
-
-The host generates the three passwords ([generated secrets 🡽](https://codefloe.com/TeamHardened/TeamHardened/src/branch/master/roles/projects/README.md#generated-secrets)). The project needs no `egress_ports`: it calls nothing outside. A project that writes or reads links to it, and gets the same password as a secret of its own:
-
-```yaml
+    secrets:
+      - db_password                    # generated on the host
+      - reader_password
+      - { name: writer_password, var: vault_timescaledb_writer_password }
   - name: node-red
     connects_to:
       - { project: timescaledb, port: 5432 }
+    secrets:
+      - { name: db_password, var: vault_timescaledb_writer_password }
 ```
 
-A link is how one project reaches another's loopback port; the firewall lets the linked projects alone through ([links 🡽](https://codefloe.com/TeamHardened/TeamHardened/src/branch/master/roles/projects/README.md#links-between-projects)).
+The host generates the superuser's and the reader's passwords ([generated secrets 🡽](https://codefloe.com/TeamHardened/TeamHardened/src/branch/master/roles/projects/README.md#generated-secrets)). A generated password belongs to its own project alone, so the writer's, which Node-RED needs too, comes from the vault, the same variable in both entries ([secrets from the vault 🡽](https://codefloe.com/TeamHardened/TeamHardened/src/branch/master/roles/projects/README.md#secrets-from-the-vault)):
+
+```sh
+ansible-vault edit inventories/<deployment>/group_vars/all/secrets.yml
+#   vault_timescaledb_writer_password: "<openssl rand -hex 20>"
+```
+
+The database needs no `egress_ports`: it calls nothing outside. A project that writes or reads links to it: a link is how one project reaches another's loopback port, and the firewall lets the linked projects alone through ([links 🡽](https://codefloe.com/TeamHardened/TeamHardened/src/branch/master/roles/projects/README.md#links-between-projects)).
 
 ### On another host, such as the monitoring server
 
-Grafana already runs on the monitoring server, so the database can live there too and Grafana reads it on that host. The projects that write link to it across the VPN:
+Grafana already runs on the monitoring server, so the database can live there too and Grafana reads it on that host. The entries stay the same, each on its own host; the projects that write link to it across the VPN:
 
 ```yaml
   - name: node-red
@@ -66,22 +73,6 @@ Grafana already runs on the monitoring server, so the database can live there to
 ```
 
 That needs WireGuard or Tailscale between the hosts; the link travels inside it, and on `mon1` the firewall admits the linked host's VPN address to the port and nothing else ([links to another host 🡽](https://codefloe.com/TeamHardened/TeamHardened/src/branch/master/roles/projects/README.md#links-to-another-host-over-the-vpn)).
-
-A generated password exists on one host only, so a project on another host can't have it. For a writer or reader elsewhere, put the password in the vault instead and give the same variable to both entries ([secrets from the vault 🡽](https://codefloe.com/TeamHardened/TeamHardened/src/branch/master/roles/projects/README.md#secrets-from-the-vault)):
-
-```yaml
-  # on mon1
-  - name: timescaledb
-    repo: https://codefloe.com/TeamHardened/timescaledb.git
-    secrets:
-      - db_password
-      - { name: writer_password, var: vault_timescaledb_writer_password }
-      - reader_password
-  # on the host that writes
-  - name: node-red
-    secrets:
-      - { name: db_password, var: vault_timescaledb_writer_password }
-```
 
 ## Settings
 

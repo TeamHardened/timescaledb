@@ -5,6 +5,8 @@
 -- Only warnings and errors in the log, not a notice for each policy that
 -- is replaced.
 SET client_min_messages = warning;
+-- Nor the result of each SELECT below: errors still reach the log.
+\o /dev/null
 
 -- The passwords, read from the secret files here (not passed on a command
 -- line), and quoted by :'...' below whatever characters they hold.

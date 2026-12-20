@@ -45,10 +45,15 @@ echo "timescaledb-sample: setup applied (retention ${RETENTION_DAYS:-365} days, 
 # The daily dump: pg_dump writes a consistent copy while the database runs,
 # which the host's backups then copy as a file (a copy of the data
 # directory itself, taken while it changes, may not restore).
-chown postgres:postgres /dumps
-"$share/dump.sh" &
-dumper=$!
-trap 'kill "$dumper" 2>/dev/null || true; stop' INT TERM
+dumper=
+if [ -d /dumps ]; then
+    chown postgres:postgres /dumps
+    "$share/dump.sh" &
+    dumper=$!
+else
+    echo "timescaledb-sample: WARNING: no /dumps volume, so no daily dumps for the backups" >&2
+fi
+trap '[ -z "$dumper" ] || kill "$dumper" 2>/dev/null || true; stop' INT TERM
 
 # Wait for PostgreSQL in short sleeps, not with `wait`: BusyBox's sh runs a
 # trap only once the command it is in returns, and its `wait` does not
