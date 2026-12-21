@@ -44,8 +44,8 @@ projects:
     repo: https://codefloe.com/TeamHardened/timescaledb.git   # this repository, cloned on the host
     secrets:
       - db_password                    # generated on the host
-      - reader_password
       - { name: writer_password, var: vault_timescaledb_writer_password }
+      - { name: reader_password, var: vault_timescaledb_reader_password }
   - name: node-red
     connects_to:
       - { project: timescaledb, port: 5432 }
@@ -53,11 +53,12 @@ projects:
       - { name: db_password, var: vault_timescaledb_writer_password }
 ```
 
-The host generates the superuser's and the reader's passwords ([generated secrets 🡽](https://codefloe.com/TeamHardened/TeamHardened/src/branch/master/roles/projects/README.md#generated-secrets)). A generated password belongs to its own project alone, so the writer's, which Node-RED needs too, comes from the vault, the same variable in both entries ([secrets from the vault 🡽](https://codefloe.com/TeamHardened/TeamHardened/src/branch/master/roles/projects/README.md#secrets-from-the-vault)):
+The host generates the superuser's password ([generated secrets 🡽](https://codefloe.com/TeamHardened/TeamHardened/src/branch/master/roles/projects/README.md#generated-secrets)). A generated password belongs to its own project alone, so the writer's, which Node-RED needs too, and the reader's, which Grafana needs, come from the vault, each the same variable wherever it is used ([secrets from the vault 🡽](https://codefloe.com/TeamHardened/TeamHardened/src/branch/master/roles/projects/README.md#secrets-from-the-vault)):
 
 ```sh
 ansible-vault edit inventories/<deployment>/group_vars/all/secrets.yml
 #   vault_timescaledb_writer_password: "<openssl rand -hex 20>"
+#   vault_timescaledb_reader_password: "<openssl rand -hex 20>"
 ```
 
 The database needs no `egress_ports`: it calls nothing outside. A project that writes or reads links to it: a link is how one project reaches another's loopback port, and the firewall lets the linked projects alone through ([links 🡽](https://codefloe.com/TeamHardened/TeamHardened/src/branch/master/roles/projects/README.md#links-between-projects)).
@@ -73,6 +74,29 @@ Grafana already runs on the monitoring server, so the database can live there to
 ```
 
 That needs WireGuard or Tailscale between the hosts; the link travels inside it, and on `mon1` the firewall admits the linked host's VPN address to the port and nothing else ([links to another host 🡽](https://codefloe.com/TeamHardened/TeamHardened/src/branch/master/roles/projects/README.md#links-to-another-host-over-the-vpn)).
+
+### Grafana
+
+The monitoring server's Grafana charts the database once it is listed in `monitoring_grafana_postgres_sources`, in `settings.yml`, with the reader's role and its vault variable ([more databases for Grafana 🡽](https://codefloe.com/TeamHardened/TeamHardened/src/branch/master/roles/monitoring_server/README.md#more-databases-for-grafana)):
+
+```yaml
+monitoring_grafana_postgres_sources:
+  - name: Network and sensors
+    project: timescaledb
+    host: mon1                         # leave it out when Grafana runs on the database's host
+    database: metrics
+    user: reader
+    password_var: vault_timescaledb_reader_password
+```
+
+The run links Grafana to the database, as the projects above are, and adds a data source that can't be changed in Grafana's web interface. In a panel, choose the source, switch the query editor to *Code*, and query the tables in schema `data`, for example a target's round-trip time:
+
+```sql
+SELECT time_bucket('1 minute', time) AS time, avg(rtt_ms) AS rtt
+FROM data.probes
+WHERE target = 'gateway' AND $__timeFilter(time)
+GROUP BY 1 ORDER BY 1
+```
 
 ## Settings
 

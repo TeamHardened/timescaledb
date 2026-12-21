@@ -12,11 +12,12 @@
 #       repo: https://codefloe.com/TeamHardened/timescaledb.git
 #       secrets:
 #         - db_password                  # generated on the host
-#         - reader_password
 #         - { name: writer_password, var: vault_timescaledb_writer_password }
+#         - { name: reader_password, var: vault_timescaledb_reader_password }
 #
 # and in the projects that use it (Node-RED writes, with the same vault
-# variable as its db_password; Grafana reads):
+# variable as its db_password; the monitoring server's Grafana reads, with
+# the reader's, through monitoring_grafana_postgres_sources):
 #
 #       connects_to:
 #         - { project: timescaledb, port: 5432 }              # this host
